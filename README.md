@@ -100,13 +100,14 @@ If the skill doesn't activate, you can force it by referencing it by name or by 
 
 ## Contributing
 
-Contributions are welcome — especially:
-- **New language examples** (Ruby, Rust, Kotlin, Swift, PHP, ...)
-- **Framework-specific patterns** (Django, Rails, Spring Boot, FastAPI, Express, ...)
-- **Corrections to existing patterns** (edge cases, more secure alternatives, newer APIs)
-- **Additional Red Flags** or Rationalizations that have burned real teams
+**This repository is not accepting external pull requests.** It is solo-maintained, and the maintainer prefers to personally validate every change that ships to a skill teaching secure-coding practices.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose changes. By contributing, you agree that your contributions will be licensed under the Apache License 2.0.
+Issues, however, are welcome:
+- **Bug reports**
+- **Pattern suggestions** (please cite OWASP, CWE, or vendor documentation)
+- **Corrections** to existing patterns
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for details. The skill is Apache-2.0 licensed — you are free to fork and adapt it.
 
 ## Attribution
 
