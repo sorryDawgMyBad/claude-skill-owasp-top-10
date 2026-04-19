@@ -98,6 +98,18 @@ If the skill doesn't activate, you can force it by referencing it by name or by 
 - Infrastructure/cloud security beyond application-layer misconfig (IAM design, network segmentation, WAF rules)
 - Compliance/regulatory requirements (HIPAA, PCI-DSS, SOC 2, GDPR) — touched on in context but not comprehensive
 
+## Related skills
+
+This skill occupies one specific slot: **auto-triggering, in-editor, OWASP Top 10 (2025)-indexed, multi-language DO/DON'T reference**. For other security review modes, consider:
+
+- **`/security-review`** — built-in Claude Code slash command. Branch-level review of pending changes. Complementary: use this skill *while writing*, `/security-review` *before merging*.
+- **[peleg-jpg/claude-skill-security-audit](https://github.com/peleg-jpg/claude-skill-security-audit)** — on-demand full-repo audit, 14 categories, runs as parallel agents. Next.js/Supabase-leaning. Use when you want a point-in-time report rather than in-flow guidance.
+- **[Artais-Security/claude-skills-security-code-review](https://github.com/Artais-Security/claude-skills-security-code-review)** — in-editor, category-triggered review with an offensive-pentester lens. Conceptual sibling to this skill but not OWASP-indexed.
+- **[lautarozanuttini/npm_claude_skill_security](https://github.com/lautarozanuttini/npm_claude_skill_security)** — OWASP Top 10 (2021), npm/Node only, uses a `PreToolUse` hook to intercept `npm` commands.
+- **[wrsmith108/claude-skill-security-auditor](https://github.com/wrsmith108/claude-skill-security-auditor)** — dependency-scanning wrapper around `npm audit` with severity-ranked output.
+
+None of the above are endorsements — just pointers so readers can pick the right tool for their workflow.
+
 ## Contributing
 
 **This repository is not accepting external pull requests.** It is solo-maintained, and the maintainer prefers to personally validate every change that ships to a skill teaching secure-coding practices.
