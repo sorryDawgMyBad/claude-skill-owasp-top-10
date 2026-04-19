@@ -1,0 +1,27 @@
+claude-skill-owasp-top-10
+Copyright 2026 Mark Oglia
+
+This product includes material derived from the OWASP Top 10 (2025),
+copyright The OWASP Foundation, Inc., licensed under Creative Commons
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0):
+
+    https://creativecommons.org/licenses/by-sa/4.0/
+
+Original source material:
+
+    OWASP Top 10 (2025)
+    The OWASP Foundation, Inc.
+    https://owasp.org/Top10/2025/
+
+The category names, numbering, and risk descriptions are derived from the
+official OWASP Top 10 (2025) publication. Code examples, commentary,
+DO/DON'T patterns, rationalization responses, and skill structure are
+original work by the authors of this repository, informed by but not
+copied from OWASP material.
+
+The OWASP Foundation does not endorse this project. All interpretations,
+recommendations, and code patterns presented here are the responsibility
+of this project's authors, not OWASP.
+
+Use of the name "OWASP" is solely for attribution of the source material.
+"OWASP" is a trademark of the OWASP Foundation, Inc.
