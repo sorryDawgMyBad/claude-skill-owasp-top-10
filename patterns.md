@@ -111,7 +111,7 @@ res.cookie("session", sessionId, {
 - **SameSite=Strict** session cookies (or Lax + explicit CSRF tokens on state-changing endpoints)
 - **Double-submit cookie** or **synchronizer token** pattern for forms
 - **Origin / Referer header validation** on POST/PUT/DELETE — reject if origin isn't in your allowlist
-- **Custom header requirement** for JSON APIs (`X-Requested-With`) — browsers won't send this cross-origin without a CORS preflight, which your server controls
+- **Custom header requirement** for JSON APIs (`X-Requested-With`) — a custom header forces a CORS preflight, which your CORS policy must reject for unknown origins. This protection only holds if your CORS allowlist is correct; a permissive `Access-Control-Allow-Origin` (especially with credentials) reopens the door.
 - **Never use GET for state-changing operations** — they're cacheable, linkable, and trivially CSRF'd
 
 ### SSRF (Server-Side Request Forgery)
@@ -123,15 +123,13 @@ SSRF was A10 in 2021 and is folded into A01 in 2025 (CWE-918). The attack is the
 response = requests.get(user_url)
 ```
 
-**Safe pattern — validate, resolve, pin, fetch:**
+**Safe pattern — validate scheme, host, and every resolved IP before fetching:**
 
 ```python
 from urllib.parse import urlparse
 import ipaddress
 import socket
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.poolmanager import PoolManager
 
 ALLOWED_SCHEMES = {"http", "https"}
 BLOCKED_NETWORKS = [ipaddress.ip_network(n) for n in [
@@ -159,17 +157,6 @@ def _is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         or ip.is_multicast or ip.is_reserved or ip.is_unspecified
     )
 
-class PinnedIPAdapter(HTTPAdapter):
-    """Forces the connection to a pre-resolved IP to prevent DNS rebinding."""
-    def __init__(self, pinned_ip: str, *args, **kwargs):
-        self.pinned_ip = pinned_ip
-        super().__init__(*args, **kwargs)
-
-    def get_connection(self, url, proxies=None):
-        parsed = urlparse(url)
-        pinned_url = url.replace(parsed.hostname, self.pinned_ip, 1)
-        return super().get_connection(pinned_url, proxies)
-
 def safe_fetch(url: str, timeout: float = 5.0) -> requests.Response:
     parsed = urlparse(url)
     if parsed.scheme not in ALLOWED_SCHEMES:
@@ -179,33 +166,32 @@ def safe_fetch(url: str, timeout: float = 5.0) -> requests.Response:
         raise ValueError("host not allowed")
 
     # Resolve once, check EVERY returned address
-    infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    infos = socket.getaddrinfo(host, port)
     ips = {info[4][0] for info in infos}
     if not ips:
         raise ValueError("no addresses")
     for addr in ips:
-        ip = ipaddress.ip_address(addr)
-        if _is_blocked(ip):
+        if _is_blocked(ipaddress.ip_address(addr)):
             raise ValueError(f"blocked address: {addr}")
 
-    # Pin to the validated IP — prevents DNS rebinding between validation and fetch
-    session = requests.Session()
-    pinned = next(iter(ips))
-    session.mount("http://", PinnedIPAdapter(pinned))
-    session.mount("https://", PinnedIPAdapter(pinned))
-    # Host header preserves TLS/routing correctness
-    return session.get(url, timeout=timeout, allow_redirects=False,
-                       headers={"Host": host})
+    return requests.get(
+        url,
+        timeout=timeout,
+        allow_redirects=False,   # each hop is a new URL — re-validate before following
+        stream=True,             # don't load arbitrarily large responses
+    )
 ```
 
+> **Residual risk — DNS rebinding.** Validation happens at `getaddrinfo`; the HTTP client does its own DNS lookup at connect time. A determined attacker can answer the second lookup with a private IP. Closing this gap inside the Python application is non-trivial — it requires pinning the TCP connection to a validated IP while preserving the original hostname for SNI and certificate verification. Approaches that work: a custom `httpx` transport that opens the connection to the validated IP and sets `server_hostname=<original host>`; or `urllib3` used directly with a manually-built `HTTPSConnection` whose `host` is the original hostname and whose connection target is the validated IP. **Treat the network egress layer as the primary defense**: run the fetcher in a restricted egress context (separate VPC, egress proxy that re-validates, no route to RFC1918 / metadata IPs). Earlier versions of this skill showed a `requests.HTTPAdapter` that overrode `get_connection` — that override is silently ignored on `requests` ≥ 2.32.2 (which calls `get_connection_with_tls_context` instead), so it has been removed.
+
 **Patterns:**
-- **Prefer an allowlist of hostnames** over a blocklist when the use case permits (e.g., "only fetch from these three partner domains").
+- **Prefer an allowlist of hostnames** over a blocklist when the use case permits (e.g., "only fetch from these three partner domains") — this avoids the rebinding problem entirely.
 - **Block all private/special IPs** (v4 and v6) including CGNAT, IPv4-mapped IPv6, and the "this host" `0.0.0.0/8` range.
 - **Block metadata hostnames** in addition to IPs — cloud providers expose aliases like `metadata.google.internal`.
-- **Defend against DNS rebinding**: validate by resolving, then pin the connection to the validated IP. Don't let the HTTP client re-resolve.
 - **Disable redirects** (`allow_redirects=False`) — every hop is a new URL that needs re-validation.
-- **Use IMDSv2** on AWS EC2 (session-token-based) — makes metadata unreachable via simple SSRF even if an SSRF bug exists.
-- **Short timeouts**, and run the fetcher in a network-restricted egress context (separate VPC, egress proxy) when possible.
+- **Use IMDSv2** on AWS EC2 (session-token-based) — makes metadata unreachable via simple SSRF even when an SSRF bug exists.
+- **Short timeouts and bounded response size**, and run the fetcher in a network-restricted egress context — the most reliable defense against rebinding and exfiltration.
 
 ---
 
@@ -230,19 +216,37 @@ def safe_fetch(url: str, timeout: float = 5.0) -> requests.Response:
 
 ```javascript
 import helmet from "helmet";
+import crypto from "node:crypto";
+
+// DO — generate a per-request nonce, drop 'unsafe-inline' for scripts.
+//      strict-dynamic + nonce is the modern recommendation: trust nonced scripts
+//      and any scripts they load, drop host allowlists entirely for script-src.
+app.use((req, res, next) => {
+  res.locals.cspNonce = crypto.randomBytes(16).toString("base64");
+  next();
+});
 
 app.use(helmet({
-  // Default Helmet CSP is restrictive. Either tune it for your app…
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "https://cdn.example.com"],
-      styleSrc: ["'self'", "'unsafe-inline'"],  // pair with nonce for prod
+      scriptSrc: [
+        "'self'",
+        (req, res) => `'nonce-${res.locals.cspNonce}'`,
+        "'strict-dynamic'",   // trusted scripts can load further scripts (drops host allowlists)
+      ],
+      // For inline styles, prefer nonces too. 'unsafe-inline' is a last resort.
+      styleSrc: ["'self'", (req, res) => `'nonce-${res.locals.cspNonce}'`],
       imgSrc: ["'self'", "data:"],
+      // Reporting endpoint: catches violations in prod without breaking the page
+      reportUri: "/csp-report",
     },
   },
-  // …or disable if you truly need to, but do so deliberately: `contentSecurityPolicy: false`
 }));
+
+// Inline scripts/styles must reference the nonce in your templates:
+// <script nonce="<%= cspNonce %>">…</script>
+
 app.use(cors({ origin: ["https://app.example.com"], credentials: true }));
 
 app.use((err, req, res, next) => {
@@ -250,6 +254,8 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "Internal error" });  // opaque to client
 });
 ```
+
+`'unsafe-inline'` defeats the main XSS protection CSP provides. If you cannot adopt nonces immediately, ship a `Content-Security-Policy-Report-Only` header first, fix the violations, then enforce. Avoid host allowlists for `script-src` when possible — they have a [long history of bypasses](https://research.google/pubs/pub45542/); `strict-dynamic` + nonces is the recommended path.
 
 ### Infrastructure-as-Code
 
@@ -427,11 +433,19 @@ db.Query("SELECT * FROM users WHERE email = $1", email)
 Statement s = conn.createStatement();
 ResultSet rs = s.executeQuery("SELECT * FROM users WHERE email = '" + email + "'");
 
-// DO — PreparedStatement with parameter binding
+// DON'T — partial fix: parameterizing one column while concatenating user input
+//          into the rest of the query string is still injection.
+PreparedStatement ps = conn.prepareStatement(
+    "SELECT * FROM users WHERE id = " + userId + " AND status = ?"); // userId still unsafe
+ps.setString(1, status);
+
+// DO — PreparedStatement with parameter binding for every user-controlled value
 PreparedStatement ps = conn.prepareStatement("SELECT * FROM users WHERE email = ?");
 ps.setString(1, email);
 ResultSet rs = ps.executeQuery();
 ```
+
+Only the `?` placeholders are safe. If you find yourself concatenating any user-controlled value into the SQL string — even alongside parameterized values — that path is still injectable.
 
 ### SQL — .NET (Entity Framework / ADO.NET)
 
@@ -506,9 +520,6 @@ The fix is schema validation, not type coercion.
 // DON'T — attacker posts {"email":"a@b","password":{"$ne":null}} → matches any user
 db.users.findOne({ email: req.body.email, password: req.body.password });
 
-// DON'T — String() coerces {$ne:null} to "[object Object]" (works by accident, teaches wrong pattern)
-db.users.findOne({ email: String(req.body.email), password: String(req.body.password) });
-
 // DO — validate the shape BEFORE the query, reject anything that isn't a string
 import { z } from "zod";
 
@@ -521,6 +532,8 @@ const { email, password } = LoginSchema.parse(req.body);  // throws on mismatch
 const user = await db.users.findOne({ email });
 // then verify hash of `password` against user.password_hash
 ```
+
+Type coercion (`String(req.body.email)`) is **not** a fix — it papers over the symptom inconsistently and teaches the wrong mental model. Validate the shape; reject the request.
 
 Same principle for LDAP and XPath — validate types and escape special characters before composing the query.
 
@@ -541,10 +554,16 @@ template.render(name=user_input)
 ### JWT — `alg:none` and Algorithm Confusion
 
 ```python
-# DON'T — accepts jwt.encode(..., algorithm="none") tokens
-jwt.decode(token, key="")  # or with verify_signature=False
+# DON'T — skips signature verification entirely
+jwt.decode(token, options={"verify_signature": False})
 
-# DO — pin the algorithm and verify signature
+# DON'T — explicitly accepts unsigned tokens (alg:none)
+jwt.decode(token, options={"verify_signature": False}, algorithms=["none"])
+
+# DON'T — accepts both symmetric and asymmetric → HS256/RS256 confusion
+jwt.decode(token, key, algorithms=["HS256", "RS256"])
+
+# DO — pin a single algorithm and verify signature, audience, and issuer
 import jwt
 payload = jwt.decode(
     token,
@@ -555,7 +574,7 @@ payload = jwt.decode(
 )
 ```
 
-Also defend against **HS256/RS256 confusion**: if a service accepts both symmetric and asymmetric algorithms, an attacker can sometimes sign an RS256 token using the public key as an HS256 secret. Pin to a single algorithm family per service.
+Also defend against **HS256/RS256 confusion**: if a service accepts both symmetric and asymmetric algorithms, an attacker can sometimes sign an RS256 token using the public key as an HS256 secret (the verifier treats the public key as a shared secret because the algorithm is now HMAC). Pin to a single algorithm family per service. Note: PyJWT ≥ 2.0 already rejects `alg:none` unless you explicitly allowlist it — the footguns above show how the rejection gets bypassed in practice.
 
 **Patterns:**
 - Parameterize, don't concatenate — for SQL, NoSQL, LDAP, XPath, shell, templates, JWTs.
@@ -662,7 +681,7 @@ json.loads(user_input)               # JSON has no code-execution primitives
 yaml.safe_load(user_input)           # or specify SafeLoader explicitly
 ```
 
-Same family of footguns: Java `ObjectInputStream`, Ruby `Marshal.load`, PHP `unserialize`, .NET `BinaryFormatter` (deprecated in .NET 5+, blocked by default in .NET 9). If you must deserialize complex types, use a format with a defined schema (Protobuf, JSON Schema + a validated parser).
+Same family of footguns: Java `ObjectInputStream`, Ruby `Marshal.load`, PHP `unserialize`, .NET `BinaryFormatter` (obsolete since .NET 5, removed entirely in .NET 9). If you must deserialize complex types, use a format with a defined schema (Protobuf, JSON Schema + a validated parser).
 
 ### Update & Artifact Integrity
 

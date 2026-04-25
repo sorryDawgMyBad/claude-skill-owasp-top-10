@@ -42,7 +42,7 @@ If you find yourself doing any of these, pause and re-check:
 - Pinning a GitHub Action by tag instead of full SHA
 - Trusting a `role`, `isAdmin`, `userId`, or `price` field that came from the client
 - Fetching a user-supplied URL without validating scheme, host, and resolved IP
-- Accepting JWT tokens without pinning the algorithm (`alg: "none"` or HS256/RS256 confusion)
+- Accepting JWT tokens without pinning the algorithm — including accepting `alg: "none"`, and accepting both HS256 and RS256 (HS256/RS256 confusion lets an attacker sign with the public key as if it were a shared secret)
 
 ## Verification Before Completion
 
