@@ -1,3 +1,10 @@
+> **Archived 2026-09-29.** This skill is no longer maintained. Anthropic's official
+> [`security-guidance`](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance)
+> plugin now covers the same ground through hooks that run on every edit, turn, and commit, and it
+> accepts a `claude-security-guidance.md` policy file for project-specific rules. Install it with
+> `/plugin install security-guidance@claude-plugins-official`. The content here remains available
+> under Apache-2.0 for anyone who wants to fork it.
+
 # OWASP Top 10 — Claude Code Skill
 
 A Claude Code skill that brings the [OWASP Top 10 (2025)](https://owasp.org/Top10/2025/) into your coding workflow. When you write, modify, or review code that touches a security-sensitive surface (auth, input handling, DB queries, file paths, crypto, sessions, dependencies, error handling, logging), Claude auto-loads this skill and walks the Top 10 checklist with you — with concrete DO/DON'T code patterns across Python, TypeScript/Node, Go, Java, and .NET.
